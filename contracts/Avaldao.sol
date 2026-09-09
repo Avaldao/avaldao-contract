@@ -73,15 +73,17 @@ contract Avaldao is AragonApp, Constants {
         );
         initialized();
     }
-
     /**
      * @notice Crea un aval. Quien envía la transacción es Avaldao.
      * @param _id identidicador del aval.
      * @param _infoCid Content ID de la información (JSON) del aval. IPFS Cid.
-     * @param _users direcciones con los participantes del aval. 0:Solicitante, 1:Comerciante, 2:Avalado y 3:Avaldao.
+     * @param _users direcciones con los participantes del aval. 0: Avaldao, 1: Solicitante, 2: Comerciante, 3: Avalado
      * @param _montoFiat monto FIAT del aval medido en centavos de USD.
      * @param _timestampCuotas timestamps con las fechas de las cuotas medidas en segundos. El número requiere 4 bytes.
      */
+
+/// @dev @critical IDs are not validated as unique.
+
     function saveAval(
         string _id,
         string _infoCid,

@@ -55,7 +55,7 @@ contract Aval is Constants {
         ReclamoStatus status; // Estado del reclamo.
         uint256 timestampCreacion; // Timestamp con la fecha de creacion
     }
-
+    
     /**
      * Avaldao Contract.
      */
@@ -153,6 +153,8 @@ contract Aval is Constants {
      * @param _signV array con las variables V de las firmas de los participantes.
      * @param _signR array con las variables R de las firmas de los participantes.
      * @param _signS array con las variables S de las firmas de los participantes.
+     * 
+     * @dev: Debe haber fondos suficientes para garantizar el aval.
      */
     function sign(
         uint8[] _signV,
