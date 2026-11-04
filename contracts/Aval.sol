@@ -14,6 +14,7 @@ import "./Constants.sol";
 contract Aval is Constants {
     using SafeERC20 for ERC20;
     using SafeMath for uint256;
+
     enum Status {
         Solicitado,
         Rechazado,
@@ -154,7 +155,7 @@ contract Aval is Constants {
      * @param _signR array con las variables R de las firmas de los participantes.
      * @param _signS array con las variables S de las firmas de los participantes.
      * 
-     * @dev: Debe haber fondos suficientes para garantizar el aval.
+     * @dev Debe haber fondos suficientes para garantizar el aval.
      */
     function sign(
         uint8[] _signV,
@@ -528,7 +529,7 @@ contract Aval is Constants {
                 (_force || cuota.timestampDesbloqueo <= block.timestamp)
             ) {
                 // Se transfiere el monto de la cuota al Fondo de Garantía.
-                _transferCuotaMonto(cuota, avaldaoContract.vault());
+                _transferCuotaMonto(cuota, avaldaoContract.vault()); 
                 // Se actualiza el estado de la cuota a Garantía cancelada.
                 // Como se desbloquean los fondos, se asume que la cuota ha sido pagada.
                 cuota.status = CuotaStatus.GarantiaCancelada;

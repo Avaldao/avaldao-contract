@@ -29,18 +29,20 @@ contract Avaldao is AragonApp, Constants {
 
     event SaveAval(string id);
 
+    function _isAval(address _addr) internal view returns (bool) {
+        for (uint256 i = 0; i < avales.length; i++) {
+            if (_addr == address(avales[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * @notice solo un Aval registrado tiene acceso.
      */
     modifier onlyByAval() {
-        bool isAval = false;
-        for (uint256 i = 0; i < avales.length; i++) {
-            if (msg.sender == address(avales[i])) {
-                isAval = true;
-                break;
-            }
-        }
-        require(isAval, ERROR_AUTH_FAILED);
+        require(_isAval(msg.sender), ERROR_AUTH_FAILED);
         _;
     }
 
@@ -75,15 +77,13 @@ contract Avaldao is AragonApp, Constants {
     }
     /**
      * @notice Crea un aval. Quien envía la transacción es Avaldao.
+     * @dev CRÍTICO: no se valida que el identificador del aval sea único.
      * @param _id identidicador del aval.
      * @param _infoCid Content ID de la información (JSON) del aval. IPFS Cid.
      * @param _users direcciones con los participantes del aval. 0: Avaldao, 1: Solicitante, 2: Comerciante, 3: Avalado
      * @param _montoFiat monto FIAT del aval medido en centavos de USD.
      * @param _timestampCuotas timestamps con las fechas de las cuotas medidas en segundos. El número requiere 4 bytes.
      */
-
-/// @dev @critical IDs are not validated as unique.
-
     function saveAval(
         string _id,
         string _infoCid,
@@ -145,8 +145,20 @@ contract Avaldao is AragonApp, Constants {
      */
     function unlockFunds() external auth(AVALDAO_ROLE) {
         for (uint256 i = 0; i < avales.length; i++) {
-            Aval(avales[i]).unlockFundAuto();
+            Aval aval = avales[i];
+            if (aval.status() == Aval.Status.Vigente) {
+                aval.unlockFundAuto(); //Revierte si tiene algun reclamo. deberiamos usar un try catch
+            }
         }
+    }
+
+   /**
+     * @notice desbloquea los fondos correspondientes a una cuota liberable del aval especificado.
+     * @param _aval address del Aval cuyos fondos se desean desbloquear.
+     */
+    function unlockAvalFunds(address _aval) external auth(AVALDAO_ROLE) {
+        require(_isAval(_aval), ERROR_AUTH_FAILED);
+        Aval(_aval).unlockFundAuto();
     }
 
     // Getters functions
@@ -163,11 +175,9 @@ contract Avaldao is AragonApp, Constants {
      * @notice Obtiene el address del Aval cuyo identificador coincide con `_id`.
      * @return Address del Aval.
      */
-    function getAvalAddress(string _id)
-        external
-        view
-        returns (address avalAddress)
-    {
+    function getAvalAddress(
+        string _id
+    ) external view returns (address avalAddress) {
         for (uint256 i = 0; i < avales.length; i++) {
             if (
                 keccak256(abi.encodePacked(avales[i].id())) ==

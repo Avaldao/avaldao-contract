@@ -18,3 +18,8 @@ cache
 dist
 ipfs.cmd
 package-lock.json
+
+
+.env*
+!.env.example
+docs/*

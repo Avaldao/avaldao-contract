@@ -1,3 +1,4 @@
+const { ObjectId } = require('bson');
 const { assertRevert } = require('@aragon/test-helpers/assertThrow')
 const { getEventArgument } = require('@aragon/test-helpers/events')
 const { newDao, newApp } = require('../scripts/dao')
@@ -6,6 +7,7 @@ const { assertAval } = require('./helpers/asserts')
 const { createPermission, grantPermission } = require('../scripts/permissions')
 const { errors } = require('./helpers/errors')
 const Avaldao = artifacts.require('Avaldao')
+const Aval = artifacts.require('Aval')
 const FondoGarantiaVault = artifacts.require('FondoGarantiaVault')
 //Price providers
 const ExchangeRateProvider = artifacts.require('ExchangeRateProvider')
@@ -17,15 +19,21 @@ const BN = require('bn.js');
 const { signHash } = require('./helpers/sign')
 const bre = require("@nomiclabs/buidler")
 const web3 = require("web3")
+const { buildCuotas, generateTypedData, signAval, recoverTypedData } = require('./utils');
 
-// 0: Status.Solicitado;
-// 1: Status.Rechazado;
-// 2: Status.Aceptado;
-// 3: Status.Completado;
-// 4: Status.Vigente;
-// 5: Status.Finalizado;
-const AVAL_STATUS_COMPLETADO = 3;
-const AVAL_STATUS_VIGENTE = 4;
+
+
+const nCuotas = 6;
+const sdays = 24 * 60 * 60;
+const installmentDuration = 7 * sdays;
+
+const _buildCuotas = () => buildCuotas(nCuotas, installmentDuration);
+
+const AVAL_STATUS_SOLICITADO = 0; //offchain
+const AVAL_STATUS_RECHAZADO = 1; //offchain
+const AVAL_STATUS_ACEPTADO = 2;
+const AVAL_STATUS_VIGENTE = 3;
+const AVAL_STATUS_FINALIZADO = 4;
 
 // 0: CuotaStatus.Pendiente;
 const AVAL_CUOTA_STATUS_PENDIENTE = 0;
@@ -42,6 +50,18 @@ contract('Avaldao App', (accounts) => {
         notAuthorized
     ] = accounts;
 
+    /**
+     * Obtiene las claves privadas de las direcciones recibidas, respetando su
+     * orden. Las cuentas de buidlerevm se corresponden una a una, y en el mismo
+     * orden, con las de bre.network.config.accounts.
+     */
+    const getPrivateKeys = (addresses) => addresses.map(address => {
+        const index = accounts.findIndex(
+            account => account.toLowerCase() === address.toLowerCase());
+        assert.notEqual(index, -1, `No se encontró la clave privada de ${address}.`);
+        return bre.network.config.accounts[index].privateKey;
+    });
+
     let avaldaoBase, avaldao;
     let fondoGarantiaVaultBase, fondoGarantiaVault;
     let RBTC;
@@ -56,8 +76,9 @@ contract('Avaldao App', (accounts) => {
         // Setup constants
         SET_EXCHANGE_RATE_PROVIDER_ROLE = await avaldaoBase.SET_EXCHANGE_RATE_PROVIDER_ROLE();
         ENABLE_TOKEN_ROLE = await avaldaoBase.ENABLE_TOKEN_ROLE();
+        TRANSFER_ROLE = await fondoGarantiaVaultBase.TRANSFER_ROLE();
         RBTC = '0x0000000000000000000000000000000000000000';
-        RBTC_PRICE = new BN('58172000000000000000000'); // Precio del RBTC: 58172,00 US$
+        RBTC_PRICE = new BN('84199780000000000000000'); // Precio del RBTC: 84199,78 US$
         RIF_PRICE = new BN('00000391974000000000000'); // Precio del RIF: 0,391974 US$
         DOC_PRICE = new BN('00001000000000000000000'); // Precio del DOC: 1,00 US$
         CHAIN_ID = await bre.getChainId();
@@ -74,10 +95,17 @@ contract('Avaldao App', (accounts) => {
         avaldao = await Avaldao.at(avaldaoContractAddress);
         fondoGarantiaVault = await FondoGarantiaVault.at(vaultAddress);
 
+        const AVALDAO_ROLE = await avaldao.AVALDAO_ROLE();
+
         // Configuración de permisos
         await createPermission(acl, deployerAddress, fondoGarantiaVault.address, SET_EXCHANGE_RATE_PROVIDER_ROLE, deployerAddress);
         await createPermission(acl, deployerAddress, fondoGarantiaVault.address, ENABLE_TOKEN_ROLE, deployerAddress);
-        
+
+        await createPermission(acl, avaldaoAddress, avaldao.address, AVALDAO_ROLE, deployerAddress);
+
+        // Avaldao transfiere fondos desde el fondo de garantía hacia los avales.
+        await createPermission(acl, avaldao.address, fondoGarantiaVault.address, TRANSFER_ROLE, deployerAddress);
+
         // Inicialización
         await fondoGarantiaVault.initialize()
         await avaldao.initialize(fondoGarantiaVault.address, "Avaldao", VERSION, CHAIN_ID, avaldaoContractAddress);
@@ -118,70 +146,9 @@ contract('Avaldao App', (accounts) => {
             const avalId = '6130197bf45de20013f29190';
             const montoFiat = 60000;
 
-            const usersArr = [solicitanteAddress, comercianteAddress, avaladoAddress, avaldaoAddress];
+            const usersArr = [avaldaoAddress, solicitanteAddress, comercianteAddress, avaladoAddress];
 
-            // Cuota 1: Vencimiento Thursday, July 1, 2021 12:00:00 AM / Desbloqueo Saturday, July 10, 2021 12:00:00 AM
-            const cuota1 = {
-                numero: 1,
-                montoFiat: 10000,
-                timestampVencimiento: 1625097600,
-                timestampDesbloqueo: 1625875200,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 2: Vencimiento Sunday, August 1, 2021 12:00:00 AM / Desbloqueo Tuesday, August 10, 2021 12:00:00 AM
-            const cuota2 = {
-                numero: 2,
-                montoFiat: 10000,
-                timestampVencimiento: 1627776000,
-                timestampDesbloqueo: 1628553600,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 3: Wednesday, September 1, 2021 12:00:00 AM / Desbloqueo Friday, September 10, 2021 12:00:00 AM
-            const cuota3 = {
-                numero: 3,
-                montoFiat: 10000,
-                timestampVencimiento: 1630454400,
-                timestampDesbloqueo: 1631232000,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 4: Vencimiento Friday, October 1, 2021 12:00:00 AM / Desbloqueo Sunday, October 10, 2021 12:00:00 AM
-            const cuota4 = {
-                numero: 4,
-                montoFiat: 10000,
-                timestampVencimiento: 1633046400,
-                timestampDesbloqueo: 1633824000,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 5: Vencimiento Monday, November 1, 2021 12:00:00 AM / Desbloqueo Wednesday, November 10, 2021 12:00:00 AM
-            const cuota5 = {
-                numero: 5,
-                montoFiat: 10000,
-                timestampVencimiento: 1635724800,
-                timestampDesbloqueo: 1636502400,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 6: Vencimiento Wednesday, December 1, 2021 12:00:00 AM / Desbloqueo Friday, December 10, 2021 12:00:00 AM
-            const cuota6 = {
-                numero: 6,
-                montoFiat: 10000,
-                timestampVencimiento: 1638316800,
-                timestampDesbloqueo: 1639094400,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            const cuotas = [cuota1, cuota2, cuota3, cuota4, cuota5, cuota6];
-
-            const timestampCuotas = [];
-            for (let i = 0; i < cuotas.length; i++) {
-                const cuota = cuotas[i];
-                timestampCuotas.push(web3.utils.numberToHex(cuota.timestampVencimiento));
-                timestampCuotas.push(web3.utils.numberToHex(cuota.timestampDesbloqueo));
-            }
+            const { cuotas, timestampCuotas } = _buildCuotas();
 
             let receipt = await avaldao.saveAval(
                 avalId,
@@ -189,7 +156,7 @@ contract('Avaldao App', (accounts) => {
                 usersArr,
                 montoFiat,
                 timestampCuotas,
-                { from: solicitanteAddress }
+                { from: avaldaoAddress }
             );
 
             let avalEventId = getEventArgument(receipt, 'SaveAval', 'id');
@@ -209,8 +176,69 @@ contract('Avaldao App', (accounts) => {
                 montoFiat: montoFiat,
                 cuotasCantidad: timestampCuotas.length / 2,
                 cuotas: cuotas,
-                status: AVAL_STATUS_COMPLETADO
+                status: AVAL_STATUS_ACEPTADO
             });
+        });
+
+        //Solo el avaldao puede crear avales
+        it('Creación de Aval no autorizado - Solicitante', async () => {
+
+            const avalId = '613147122919060012190e66';
+            const montoFiat = 60000;
+
+            const usersArr = [avaldaoAddress, solicitanteAddress, comercianteAddress, avaladoAddress];
+
+            const { timestampCuotas } = _buildCuotas();
+
+            await assertRevert(avaldao.saveAval(
+                avalId,
+                INFO_CID,
+                usersArr,
+                montoFiat,
+                timestampCuotas,
+                {
+                    from: solicitanteAddress
+                }
+            ), errors.APP_AUTH_FAILED)
+        });
+        it('Creación de Aval no autorizado - Comerciante', async () => {
+
+            const avalId = '613147122919060012190e66';
+            const montoFiat = 60000;
+
+            const usersArr = [avaldaoAddress, solicitanteAddress, comercianteAddress, avaladoAddress];
+
+            const { timestampCuotas } = _buildCuotas();
+
+            await assertRevert(avaldao.saveAval(
+                avalId,
+                INFO_CID,
+                usersArr,
+                montoFiat,
+                timestampCuotas,
+                {
+                    from: comercianteAddress
+                }
+            ), errors.APP_AUTH_FAILED)
+        });
+        it('Creación de Aval no autorizado - Avalado', async () => {
+
+            const avalId = '613147122919060012190e66';
+            const montoFiat = 60000;
+
+            const usersArr = [avaldaoAddress, solicitanteAddress, comercianteAddress, avaladoAddress];
+
+            const { timestampCuotas } = _buildCuotas();
+            await assertRevert(avaldao.saveAval(
+                avalId,
+                INFO_CID,
+                usersArr,
+                montoFiat,
+                timestampCuotas,
+                {
+                    from: avaladoAddress
+                }
+            ), errors.APP_AUTH_FAILED)
         });
 
         it('Creación de Aval no autorizado', async () => {
@@ -218,71 +246,9 @@ contract('Avaldao App', (accounts) => {
             const avalId = '613147122919060012190e66';
             const montoFiat = 60000;
 
-            const usersArr = [solicitanteAddress, comercianteAddress, avaladoAddress, avaldaoAddress];
+            const usersArr = [avaldaoAddress, solicitanteAddress, comercianteAddress, avaladoAddress];
 
-            // Cuota 1: Vencimiento Thursday, July 1, 2021 12:00:00 AM / Desbloqueo Saturday, July 10, 2021 12:00:00 AM
-            const cuota1 = {
-                numero: 1,
-                montoFiat: 10000,
-                timestampVencimiento: 1625097600,
-                timestampDesbloqueo: 1625875200,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 2: Vencimiento Sunday, August 1, 2021 12:00:00 AM / Desbloqueo Tuesday, August 10, 2021 12:00:00 AM
-            const cuota2 = {
-                numero: 2,
-                montoFiat: 10000,
-                timestampVencimiento: 1627776000,
-                timestampDesbloqueo: 1628553600,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 3: Wednesday, September 1, 2021 12:00:00 AM / Desbloqueo Friday, September 10, 2021 12:00:00 AM
-            const cuota3 = {
-                numero: 3,
-                montoFiat: 10000,
-                timestampVencimiento: 1630454400,
-                timestampDesbloqueo: 1631232000,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 4: Vencimiento Friday, October 1, 2021 12:00:00 AM / Desbloqueo Sunday, October 10, 2021 12:00:00 AM
-            const cuota4 = {
-                numero: 4,
-                montoFiat: 10000,
-                timestampVencimiento: 1633046400,
-                timestampDesbloqueo: 1633824000,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 5: Vencimiento Monday, November 1, 2021 12:00:00 AM / Desbloqueo Wednesday, November 10, 2021 12:00:00 AM
-            const cuota5 = {
-                numero: 5,
-                montoFiat: 10000,
-                timestampVencimiento: 1635724800,
-                timestampDesbloqueo: 1636502400,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 6: Vencimiento Wednesday, December 1, 2021 12:00:00 AM / Desbloqueo Friday, December 10, 2021 12:00:00 AM
-            const cuota6 = {
-                numero: 6,
-                montoFiat: 10000,
-                timestampVencimiento: 1638316800,
-                timestampDesbloqueo: 1639094400,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            const cuotas = [cuota1, cuota2, cuota3, cuota4, cuota5, cuota6];
-
-            const timestampCuotas = [];
-            for (let i = 0; i < cuotas.length; i++) {
-                const cuota = cuotas[i];
-                timestampCuotas.push(web3.utils.numberToHex(cuota.timestampVencimiento));
-                timestampCuotas.push(web3.utils.numberToHex(cuota.timestampDesbloqueo));
-            }
-
+            const { timestampCuotas } = _buildCuotas();
             await assertRevert(avaldao.saveAval(
                 avalId,
                 INFO_CID,
@@ -294,294 +260,186 @@ contract('Avaldao App', (accounts) => {
                 }
             ), errors.APP_AUTH_FAILED)
         });
+    });
 
-        it.skip('Edición de Aval', async () => {
+    context('Desbloqueo de cuotas', function () {
+        //Reproducir el bug de que avales que no estan vigentes rompen unlockFunds
+        it('Desbloqueo de cuotas', async () => {
 
-            const avalId = '613166ebcccc9e0012c4229b';
+
             const montoFiat = 60000;
+            const users = [avaldaoAddress, solicitanteAddress, comercianteAddress, avaladoAddress];
+            const { timestampCuotas } = _buildCuotas();
 
-            const usersArr = [solicitanteAddress, comercianteAddress, avaladoAddress, avaldaoAddress];
-
-            // Cuota 1: Vencimiento Thursday, July 1, 2021 12:00:00 AM / Desbloqueo Saturday, July 10, 2021 12:00:00 AM
-            const cuota1 = {
-                numero: 1,
-                montoFiat: 10000,
-                timestampVencimiento: 1625097600,
-                timestampDesbloqueo: 1625875200,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 2: Vencimiento Sunday, August 1, 2021 12:00:00 AM / Desbloqueo Tuesday, August 10, 2021 12:00:00 AM
-            const cuota2 = {
-                numero: 2,
-                montoFiat: 10000,
-                timestampVencimiento: 1627776000,
-                timestampDesbloqueo: 1628553600,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 3: Wednesday, September 1, 2021 12:00:00 AM / Desbloqueo Friday, September 10, 2021 12:00:00 AM
-            const cuota3 = {
-                numero: 3,
-                montoFiat: 10000,
-                timestampVencimiento: 1630454400,
-                timestampDesbloqueo: 1631232000,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 4: Vencimiento Friday, October 1, 2021 12:00:00 AM / Desbloqueo Sunday, October 10, 2021 12:00:00 AM
-            const cuota4 = {
-                numero: 4,
-                montoFiat: 10000,
-                timestampVencimiento: 1633046400,
-                timestampDesbloqueo: 1633824000,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 5: Vencimiento Monday, November 1, 2021 12:00:00 AM / Desbloqueo Wednesday, November 10, 2021 12:00:00 AM
-            const cuota5 = {
-                numero: 5,
-                montoFiat: 10000,
-                timestampVencimiento: 1635724800,
-                timestampDesbloqueo: 1636502400,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 6: Vencimiento Wednesday, December 1, 2021 12:00:00 AM / Desbloqueo Friday, December 10, 2021 12:00:00 AM
-            const cuota6 = {
-                numero: 6,
-                montoFiat: 10000,
-                timestampVencimiento: 1638316800,
-                timestampDesbloqueo: 1639094400,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            const cuotas = [cuota1, cuota2, cuota3, cuota4, cuota5, cuota6];
-
-            const timestampCuotas = [];
-            for (let i = 0; i < cuotas.length; i++) {
-                const cuota = cuotas[i];
-                timestampCuotas.push(web3.utils.numberToHex(cuota.timestampVencimiento));
-                timestampCuotas.push(web3.utils.numberToHex(cuota.timestampDesbloqueo));
-            }
-
-            let receipt = await avaldao.saveAval(
-                avalId,
-                INFO_CID,
-                usersArr,
-                montoFiat,
-                timestampCuotas,
-                {
-                    from: solicitanteAddress
-                }
-            );
-            const avalEventId = getEventArgument(receipt, 'SaveAval', 'id');
-
-            const NEW_INFO_CID = "b4B1A3935bF977bad5Ec753325B4CD8D889EF0e7e7c7424";
-            const receiptUpdated = await avaldao.saveAval(
-                avalEventId,
-                NEW_INFO_CID,
-                usersArr,
-                montoFiat,
-                timestampCuotas,
-                {
-                    from: solicitanteAddress
-                }
-            );
-            const updatedAvalEventId = getEventArgument(receiptUpdated, 'SaveAval', 'id');
-
-            assert.equal(avalEventId, updatedAvalEventId);
-
-            const updatedAvalAddress = await avaldao.getAvalAddress(avalId);
-            const updatedAval = await Aval.at(updatedAvalAddress);
-            const updatedAvalCuotasCantidad = await updatedAval.cuotasCantidad();
-            let updatedAvalCuotas = [];
-            for (let cuotaNumero = 1; cuotaNumero <= updatedAvalCuotasCantidad; cuotaNumero++) {
-                updatedAvalCuotas.push(await updatedAval.getCuotaByNumero(cuotaNumero));
-
-            }
-            assertAval({
-                id: await updatedAval.id(),
-                infoCid: await updatedAval.infoCid(),
-                avaldao: await updatedAval.avaldao(),
-                solicitante: await updatedAval.solicitante(),
-                comerciante: await updatedAval.comerciante(),
-                avalado: await updatedAval.avalado(),
-                montoFiat: await updatedAval.montoFiat(),
-                cuotasCantidad: updatedAvalCuotasCantidad,
-                cuotas: updatedAvalCuotas,
-                status: await updatedAval.status(),
-            }, {
-                id: avalId,
-                infoCid: NEW_INFO_CID,
-                avaldao: avaldaoAddress,
-                solicitante: solicitanteAddress,
-                comerciante: comercianteAddress,
-                avalado: avaladoAddress,
-                montoFiat: montoFiat,
-                cuotasCantidad: timestampCuotas.length / 2,
-                cuotas: cuotas,
-                status: AVAL_STATUS_COMPLETADO
+            // Fondo de garantía en RBTC, suficiente para cubrir el monto avalado.
+            // 1 RBTC equivale a 84199,78 US$ y el aval es por 600,00 US$.
+            await fondoGarantiaVault.deposit(RBTC, web3.utils.toWei('1', 'ether'), {
+                from: deployerAddress,
+                value: web3.utils.toWei('1', 'ether')
             });
-        });
 
-        it.skip('Edición de Aval no autorizado', async () => {
+            const aval0Id = new ObjectId().toString();
 
-            const avalId = '61316fa69a53310013d86292';
-            const montoFiat = 60000;
-
-            const usersArr = [solicitanteAddress, comercianteAddress, avaladoAddress, avaldaoAddress];
-
-            // Cuota 1: Vencimiento Thursday, July 1, 2021 12:00:00 AM / Desbloqueo Saturday, July 10, 2021 12:00:00 AM
-            const cuota1 = {
-                numero: 1,
-                montoFiat: 10000,
-                timestampVencimiento: 1625097600,
-                timestampDesbloqueo: 1625875200,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 2: Vencimiento Sunday, August 1, 2021 12:00:00 AM / Desbloqueo Tuesday, August 10, 2021 12:00:00 AM
-            const cuota2 = {
-                numero: 2,
-                montoFiat: 10000,
-                timestampVencimiento: 1627776000,
-                timestampDesbloqueo: 1628553600,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 3: Wednesday, September 1, 2021 12:00:00 AM / Desbloqueo Friday, September 10, 2021 12:00:00 AM
-            const cuota3 = {
-                numero: 3,
-                montoFiat: 10000,
-                timestampVencimiento: 1630454400,
-                timestampDesbloqueo: 1631232000,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 4: Vencimiento Friday, October 1, 2021 12:00:00 AM / Desbloqueo Sunday, October 10, 2021 12:00:00 AM
-            const cuota4 = {
-                numero: 4,
-                montoFiat: 10000,
-                timestampVencimiento: 1633046400,
-                timestampDesbloqueo: 1633824000,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 5: Vencimiento Monday, November 1, 2021 12:00:00 AM / Desbloqueo Wednesday, November 10, 2021 12:00:00 AM
-            const cuota5 = {
-                numero: 5,
-                montoFiat: 10000,
-                timestampVencimiento: 1635724800,
-                timestampDesbloqueo: 1636502400,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            // Cuota 6: Vencimiento Wednesday, December 1, 2021 12:00:00 AM / Desbloqueo Friday, December 10, 2021 12:00:00 AM
-            const cuota6 = {
-                numero: 6,
-                montoFiat: 10000,
-                timestampVencimiento: 1638316800,
-                timestampDesbloqueo: 1639094400,
-                status: AVAL_CUOTA_STATUS_PENDIENTE
-            };
-
-            const cuotas = [cuota1, cuota2, cuota3, cuota4, cuota5, cuota6];
-
-            const timestampCuotas = [];
-            for (let i = 0; i < cuotas.length; i++) {
-                const cuota = cuotas[i];
-                timestampCuotas.push(web3.utils.numberToHex(cuota.timestampVencimiento));
-                timestampCuotas.push(web3.utils.numberToHex(cuota.timestampDesbloqueo));
-            }
-
-            let receipt = await avaldao.saveAval(
-                avalId,
+            await avaldao.saveAval(
+                aval0Id,
                 INFO_CID,
-                usersArr,
+                users,
                 montoFiat,
                 timestampCuotas,
-                {
-                    from: solicitanteAddress
-                }
+                { from: avaldaoAddress }
             );
-            const avalEventId = getEventArgument(receipt, 'SaveAval', 'id');
 
-            const NEW_INFO_CID = "b4B1A3935bF977bad5Ec753325B4CD8D889EF0e7e7c7424";
+            const aval1Id = new ObjectId().toString();
 
-            await assertRevert(
-                avaldao.saveAval(
-                    avalEventId,
-                    NEW_INFO_CID,
-                    usersArr,
-                    montoFiat,
-                    timestampCuotas,
-                    {
-                        from: notAuthorized
-                    }
-                ),
-                errors.APP_AUTH_FAILED
+            await avaldao.saveAval(
+                aval1Id,
+                INFO_CID,
+                users,
+                montoFiat,
+                timestampCuotas,
+                { from: avaldaoAddress }
             );
+
+            const avalesIds = await avaldao.getAvalIds();
+            const index = avalesIds.indexOf(aval1Id);
+            assert.notEqual(index, -1);
+
+            const aval1Address = await avaldao.getAvalAddress(aval1Id);
+            //console.log(avalAddress)
+
+            const aval = await Aval.at(aval1Address);
+            const data = generateTypedData(VERSION, CHAIN_ID, avaldao.address, aval1Address, INFO_CID, users);
+            const privateKeys = getPrivateKeys(users);
+            const { signV, signR, signS } = signAval(data, privateKeys);
+
+            assert.equal(
+                recoverTypedData(data, { v: signV[0], r: signR[0], s: signS[0] }),
+                web3.utils.toChecksumAddress(avaldaoAddress));
+
+            await aval.sign(signV, signR, signS, { from: avaldaoAddress });
+
+            assert.equal((await aval.status()).toNumber(), AVAL_STATUS_VIGENTE);
+
+            //El unlock falla porque el primer aval esta en estado ACEPTADO, ni siquiera llega al segundo
+            await avaldao.unlockFunds(({ from: avaldaoAddress })); //ERROR_AVAL_INVALID_STATUS
+
+            
+
+
+
+
         });
+
+
+
+
+
     });
 
     context('Firma de Avales', function () {
 
-        it.skip('Firma de aval', async () => {
+        const montoFiat = 60000;
+        let users;
 
-            const avalId = '613389b55ee0c60012a42adf';
-            const infoCid = '/ipfs/QmWCKd1JacFZ3W2ygfYT4uwvmAsnrA6QZ9X5k3mPxb8QjW'
+        beforeEach(async () => {
+            users = [avaldaoAddress, solicitanteAddress, comercianteAddress, avaladoAddress];
+        });
 
-            const typedData = {
-                types: {
-                    EIP712Domain: [
-                        { name: 'name', type: 'string' },
-                        { name: 'version', type: 'string' },
-                        { name: 'chainId', type: 'uint256' },
-                        { name: 'verifyingContract', type: 'address' }
-                    ],
-                    AvalSignable: [
-                        { name: 'id', type: 'string' },
-                        { name: 'infoCid', type: 'string' },
-                        { name: 'avaldao', type: 'address' },
-                        { name: 'solicitante', type: 'address' },
-                        { name: 'comerciante', type: 'address' },
-                        { name: 'avalado', type: 'address' }
-                    ]
-                },
-                primaryType: 'AvalSignable',
-                domain: {
-                    name: 'Avaldao',
-                    version: VERSION,
-                    chainId: CHAIN_ID,
-                    verifyingContract: config.avaldaoContractAddress
-                },
-                message: {
-                    id: avalId,
-                    infoCid: infoCid,
-                    avaldao: avaldaoAddress,
-                    solicitante: solicitanteAddress,
-                    comerciante: comercianteAddress,
-                    avalado: avaladoAddress
-                }
-            };
+        /**
+         * Crea un aval y devuelve el contrato Aval junto con su typed data,
+         * listo para ser firmado.
+         */
+        const newAval = async () => {
+            const avalId = new ObjectId().toString();
+            const { timestampCuotas } = _buildCuotas();
 
-            const data = JSON.stringify(typedData);
+            await avaldao.saveAval(
+                avalId,
+                INFO_CID,
+                users,
+                montoFiat,
+                timestampCuotas,
+                { from: avaldaoAddress }
+            );
 
-            let result = await bre.network.provider.request(
-                {
-                    method: "eth_signTypedData_v4",
-                    params: [avaldaoAddress, data],
-                    from: avaldaoAddress
-                });
+            const avalAddress = await avaldao.getAvalAddress(avalId);
+            const aval = await Aval.at(avalAddress);
+            // El typed data se firma sobre la dirección del Aval, no sobre su
+            // identificador, y se verifica contra el proxy de Avaldao.
+            const data = generateTypedData(VERSION, CHAIN_ID, avaldao.address, avalAddress, INFO_CID, users);
 
-            console.log('Firma.', result);
+            return { aval, data };
+        };
 
-            // TODO El método bre.network.provider.request no es una función en Buidler.
-            // Según la documentación de Hardhat, éste puede invocarse, pero no hay nada respecto Buidler.
-            // https://hardhat.org/hardhat-network/reference/
-            // Una vez migrado a Hardhat (Issue https://github.com/ACDI-Argentina/avaldao/issues/23)
-            // debe agregarse este test.
+        /**
+         * Fondea el fondo de garantía con RBTC suficiente para cubrir el aval.
+         * 1 RBTC equivale a 84199,78 US$ y el aval es por 600,00 US$.
+         */
+        const fondearVault = async () => {
+            const monto = web3.utils.toWei('1', 'ether');
+            await fondoGarantiaVault.deposit(RBTC, monto, {
+                from: deployerAddress,
+                value: monto
+            });
+        };
+
+        it('Firma de aval', async () => {
+
+            await fondearVault();
+            const { aval, data } = await newAval();
+
+            // Buidler no implementa eth_signTypedData_v4, por lo que la firma se
+            // realiza de manera local con las claves privadas de los firmantes.
+            const { signV, signR, signS } = signAval(data, getPrivateKeys(users));
+
+            // Cada firma debe recuperar la dirección del participante que le corresponde.
+            for (let i = 0; i < users.length; i++) {
+                assert.equal(
+                    recoverTypedData(data, { v: signV[i], r: signR[i], s: signS[i] }),
+                    web3.utils.toChecksumAddress(users[i]));
+            }
+
+            await aval.sign(signV, signR, signS, { from: avaldaoAddress });
+
+            assert.equal((await aval.status()).toNumber(), AVAL_STATUS_VIGENTE);
+        });
+
+        it('Firma de aval con firmante inválido', async () => {
+
+            await fondearVault();
+            const { aval, data } = await newAval();
+
+            // El avalado es reemplazado por una cuenta que no participa del aval.
+            const firmantes = [avaldaoAddress, solicitanteAddress, comercianteAddress, notAuthorized];
+            const { signV, signR, signS } = signAval(data, getPrivateKeys(firmantes));
+
+            await assertRevert(
+                aval.sign(signV, signR, signS, { from: avaldaoAddress }),
+                errors.AVAL_INVALID_SIGN);
+        });
+
+        it('Firma de aval sin fondos suficientes', async () => {
+
+            const { aval, data } = await newAval();
+
+            const { signV, signR, signS } = signAval(data, getPrivateKeys(users));
+
+            await assertRevert(
+                aval.sign(signV, signR, signS, { from: avaldaoAddress }),
+                errors.AVAL_FONDOS_INSUFICIENTES);
+        });
+
+        it('Firma de aval no autorizada', async () => {
+
+            await fondearVault();
+            const { aval, data } = await newAval();
+
+            const { signV, signR, signS } = signAval(data, getPrivateKeys(users));
+
+            // Sólo Avaldao puede enviar la transacción de firma.
+            await assertRevert(
+                aval.sign(signV, signR, signS, { from: solicitanteAddress }),
+                errors.AUTH_FAILED);
         });
     });
 

@@ -243,7 +243,7 @@ module.exports = async ({ getNamedAccounts, deployments, getChainId }) => {
 
         if (network === "rskRegtest") {
             log(` Deploy state mocks`);
-            const RBTC_PRICE = new BN('58172000000000000000000'); // Precio del RBTC: 58172,00 US$
+            const RBTC_PRICE = new BN('84199780000000000000000'); // Precio del RBTC: 84199,78 US$
             const moCStateMock = await MoCStateMock.new(RBTC_PRICE, { from: deployer });
             moCStateAddress = moCStateMock.address;
             const RIF_PRICE = new BN('00000391974000000000000'); // Precio del RIF: 0,391974 US$
@@ -348,6 +348,7 @@ module.exports = async ({ getNamedAccounts, deployments, getChainId }) => {
 
     log(` - TRANSFER_ROLE`);
     await createPermission(acl, avaldaoApp.address, fondoGarantiaVaultApp.address, TRANSFER_ROLE, deployer);
+    
     log(`   - Contract: ${avaldaoApp.address}`);
     await grantPermission(acl, account1, fondoGarantiaVaultApp.address, TRANSFER_ROLE, deployer);
     log(`   - User: ${account1}`);

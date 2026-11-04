@@ -31,9 +31,15 @@ npm run compile
 Se requiere mantener reducido el bytecode generado por el smart contract para no superar la restricción [EIP 170](https://github.com/ethereum/EIPs/blob/master/EIPS/eip-170.md). El siguiente comando mide la cantidad de bytes generados para cada contrato compilado.
 
 ```
-docker run -it -v C:\dev\acdi\project\avaldao-contract:/home ubuntu
-cd home
-grep \"bytecode\" artifacts/Aval* | awk '{print $1 " " length($3)/2}'
+npm run bytecode-size
+```
+
+El comando lista todos los contratos compilados, del más grande al más chico, con
+el tamaño de su bytecode desplegado y cuántos bytes quedan libres hasta el límite
+de 24576. Puede filtrarse por nombre:
+
+```
+npm run bytecode-size Avaldao
 ```
 
 > La primera vez la compilación falla al no encontrar algunos smart contracts de Aragon, por ejemplo, es posible encontrarse con el siguiente error: *Error: BDLR700: Artifact for contract "Kernel" not found.* En este caso ejecutamos ```npm start```. Esto último a menudo muestra algún error, pero lo que importante es que compile los smart contracts faltantes. Una vez hecho esto volver a ejecutar ```npm run compile```.
@@ -146,18 +152,30 @@ npm run rsk-mainnet:deploy
 
 ## Actualizar smart contract
 
-Para actualizar el smart contract debe ejecutarse el siguiente script, especificando los parámetros:
+Para actualizar la implementación de la app `avaldao` debe ejecutarse el siguiente script, especificando los parámetros:
 
 ```
-$env:BUIDLER_NETWORK="..."
 $env:DAO_CONTRACT_ADDRESS="..."
-node .\scripts\upgrade.js
+npm run rsk-mainnet:upgrade
 ```
 
-- BUIDLER_NETWORK = rskRegtest | rskTestnet | rskMainnet
-- DAO_CONTRACT_ADDRESS es la dirección del Aragon DAOdisponible desde el deploy inicial según la red.
+- DAO_CONTRACT_ADDRESS es la dirección del Aragon DAO disponible desde el deploy inicial según la red.
+- UPGRADE_APP_ADDRESS (opcional) es la dirección del proxy esperado. Si se especifica, se verifica que su Kernel y su `appId` coincidan con los de la actualización.
+- UPGRADE_BASE_ADDRESS (opcional) es una base ya desplegada a utilizar. Si no se especifica, se despliega una nueva.
 
-Este scrtip es genérico para una actualización. Las actualización generalmente siguen scrtip específicos según los cambios en la versión. A continuación se lista los upgrades.
+Según la red: `npm run rsk-regtest:upgrade`, `npm run rsk-testnet:upgrade` o `npm run rsk-mainnet:upgrade`.
+
+La app `avaldao` está detrás de un `AppProxyUpgradeable`. Actualizarla consiste en desplegar una nueva implementación (*base*) y registrarla en el Kernel con `setApp`. **La dirección del proxy no cambia y el storage se conserva**, por lo que los avales registrados y el `DOMAIN_SEPARATOR` de EIP-712 siguen siendo válidos.
+
+Antes de actualizar debe verificarse que:
+
+- El *layout* de storage de la nueva base sea compatible con el de la base actual: las variables nuevas van al final, sin reordenar ni eliminar las existentes.
+- La nueva versión no requiera inicialización adicional. `initialize()` no vuelve a ejecutarse (`onlyInit` de Aragon); si hace falta inicializar estado nuevo, debe agregarse una función de migración propia.
+- La cuenta que ejecuta el script tenga `APP_MANAGER_ROLE` sobre el Kernel. El script lo verifica y aborta si no es así.
+
+Los contratos `Aval` ya creados son inmutables: la actualización sólo afecta a los avales futuros.
+
+Este script es genérico para una actualización. Las actualizaciones generalmente siguen scripts específicos según los cambios en la versión. A continuación se listan los upgrades.
 
 ## Otorgar permisos
 

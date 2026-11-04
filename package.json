@@ -5,28 +5,37 @@
   "main": "index.js",
   "scripts": {
     "build-app": "cd app && npm install && cd ..",
-    "compile": "copy-files-from-to && buidler compile --force",
-    "test": "buidler test --network buidlerevm",
-    "start": "buidler start",
-    "test:rsk": "buidler test --network rskRegtest",
-    
-    "rsk-regtest:deploy": "npm run compile && buidler deploy --network rskRegtest",
+    "compile": "copy-files-from-to && node --stack-size=20000 node_modules/.bin/buidler compile --force",
+    "test": "node --stack-size=20000 node_modules/.bin/buidler test --network buidlerevm",
+    "bytecode-size": "node scripts/bytecode-size.js",
+    "start": "node --stack-size=20000 node_modules/.bin/buidler start",
+    "test:rsk": "node --stack-size=20000 node_modules/.bin/buidler test --network rskRegtest",
+    "rsk-regtest:deploy": "npm run compile && node --stack-size=20000 node_modules/.bin/buidler deploy --network rskRegtest",
+    "rsk-regtest:upgrade": "npm run compile && node --stack-size=20000 node_modules/.bin/buidler run --network rskRegtest scripts/upgrade.js",
+    "rsk-regtest:print-avaldao": "node --stack-size=20000 node_modules/.bin/buidler run --network rskRegtest scripts/print-avaldao.js",
+    "rsk-regtest:unlock-funds": "node --stack-size=20000 node_modules/.bin/buidler run --network rskRegtest scripts/unlock-funds.js",
+    "rsk-regtest:unlock-funds-2": "node --stack-size=20000 node_modules/.bin/buidler run --network rskRegtest scripts/unlock-funds-2.js",
     "rsk-regtest:found-accounts": "NODE_ENV=regtest node scripts/utils/rsk-fund-accounts.js",
     "rsk-regtest:desbloquear-fondos": "NODE_ENV=regtest node scripts/utils/avaldao-desbloqueo-automatico.js",
     "rsk-regtest:withdraw": "NODE_ENV=regtest node scripts/utils/avaldao-withdraw.js",
-    
-    "rsk-testnet:deploy": "npm run compile && buidler deploy --network rskTestnet",
+    "rsk-testnet:deploy": "npm run compile && node --stack-size=20000 node_modules/.bin/buidler deploy --network rskTestnet",
+    "rsk-testnet:upgrade": "npm run compile && node --stack-size=20000 node_modules/.bin/buidler run --network rskTestnet scripts/upgrade.js",
+    "rsk-testnet:print-avaldao": "node --stack-size=20000 node_modules/.bin/buidler run --network rskTestnet scripts/print-avaldao.js",
+    "rsk-testnet:unlock-funds": "node --stack-size=20000 node_modules/.bin/buidler run --network rskTestnet scripts/unlock-funds.js",
+    "rsk-testnet:unlock-funds-2": "node --stack-size=20000 node_modules/.bin/buidler run --network rskTestnet scripts/unlock-funds-2.js",
     "rsk-testnet:desbloquear-fondos": "NODE_ENV=testnet node scripts/utils/avaldao-desbloqueo-automatico.js",
     "rsk-testnet:withdraw": "NODE_ENV=testnet node scripts/utils/avaldao-withdraw.js",
     "rsk-testnet:has-user-role": "NODE_ENV=testnet node scripts/utils/avaldao-has-user-role.js",
-    
-    "rsk-mainnet:deploy": "npm run compile && buidler deploy --network rskMainnet",
+    "rsk-mainnet:deploy": "npm run compile && node --stack-size=20000 node_modules/.bin/buidler deploy --network rskMainnet",
+    "rsk-mainnet:upgrade": "npm run compile && node --stack-size=20000 node_modules/.bin/buidler run --network rskMainnet scripts/upgrade.js",
+    "rsk-mainnet:print-avaldao": "node --stack-size=20000 node_modules/.bin/buidler run --network rskMainnet scripts/print-avaldao.js",
+    "rsk-mainnet:unlock-funds": "node --stack-size=20000 node_modules/.bin/buidler run --network rskMainnet scripts/unlock-funds.js",
+    "rsk-mainnet:unlock-funds-2": "node --stack-size=20000 node_modules/.bin/buidler run --network rskMainnet scripts/unlock-funds-2.js",
     "rsk-mainnet:desbloquear-fondos": "NODE_ENV=mainnet node scripts/utils/avaldao-desbloqueo-automatico.js",
     "rsk-mainnet:withdraw": "NODE_ENV=mainnet node scripts/utils/avaldao-withdraw.js",
-    
-    "publish:major": "buidler publish major",
-    "publish:minor": "buidler publish minor",
-    "publish:patch": "buidler publish patch"
+    "publish:major": "node --stack-size=20000 node_modules/.bin/buidler publish major",
+    "publish:minor": "node --stack-size=20000 node_modules/.bin/buidler publish minor",
+    "publish:patch": "node --stack-size=20000 node_modules/.bin/buidler publish patch"
   },
   "dependencies": {
     "@acdi/efem-contract": "1.0.0",
@@ -35,6 +44,7 @@
     "@ethereumjs/common": "^2.6.2",
     "@ethereumjs/tx": "^3.5.0",
     "bn.js": "^5.1.2",
+    "bson": "^7.3.3",
     "buidler-deploy": "^0.6.0-beta.37",
     "dotenv": "^16.0.0",
     "ethereumjs-util": "^7.1.0",
@@ -50,9 +60,9 @@
     "@nomiclabs/buidler-web3": "^1.3.0",
     "abi-decoder": "^2.3.0",
     "arg": "^4.1.3",
-    "web3": "^1.2.0",
+    "copy-files-from-to": "^3.2.2",
     "eth-ens-namehash": "^2.0.8",
-    "copy-files-from-to": "^3.2.2"
+    "web3": "^1.2.0"
   },
   "optionalDependencies": {
     "win-node-env": "^0.6.0"

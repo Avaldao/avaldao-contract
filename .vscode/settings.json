@@ -1,0 +1,22 @@
+{
+  "files.watcherExclude": {
+    "**/build/**": true,
+    "**/.dart_tool/**": true,
+    "**/.pub-cache/**": true,
+    "**/ios/Pods/**": true,
+    "**/android/.gradle/**": true,
+    "**/.flutter-plugins-dependencies": true
+  },
+  "search.exclude": {
+    "**/build": true,
+    "**/.dart_tool": true,
+    "**/ios/Pods": true
+  },
+  "files.exclude": {
+    "**/.dart_tool": true
+  },
+  "workbench.colorCustomizations": {
+    "statusBar.background": "#714ef3",
+    "statusBar.foreground": "#ffffff"
+  }
+}

@@ -2,6 +2,14 @@
 // Copia los smart contracts del proyecto común de El Futuro está en el Monte.
 {
     "copyFiles": [
+        // Contratos de AragonOS (Kernel, ACL, DAOFactory, EVMScriptRegistryFactory, ...)
+        // que no se compilan en este proyecto, pero que los tests y el deploy resuelven
+        // con artifacts.require(...), que sólo busca en artifacts/.
+        // Va primero para que los artifacts de efem-contract tengan precedencia.
+        {
+            "from": "node_modules/@aragon/os/build/contracts/*.json",
+            "to": "artifacts/"
+        },
         {
             "from": "node_modules/@acdi/efem-contract/artifacts/Admin.json",
             "to": "artifacts/Admin.json"
