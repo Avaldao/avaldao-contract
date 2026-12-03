@@ -526,6 +526,263 @@ contract('Avaldao App', (accounts) => {
         });
     });
 
+    context('Ejecución de garantía', function () {
+
+        const montoFiat = 60000; // 6 cuotas de 10000 centavos de USD.
+        const montoCuotaFiat = montoFiat / nCuotas;
+        const AVAL_CUOTA_STATUS_GARANTIA_EJECUTADA = 2;
+        const AVAL_RECLAMO_STATUS_VIGENTE = 0;
+        const AVAL_RECLAMO_STATUS_CERRADO = 1;
+        let users;
+        let snapshotId;
+
+        // Los tests avanzan el tiempo de la red: se restaura para no afectar a
+        // los tests siguientes, que construyen cuotas a partir de la hora real.
+        beforeEach(async () => {
+            users = [avaldaoAddress, solicitanteAddress, comercianteAddress, avaladoAddress];
+            snapshotId = await bre.network.provider.send('evm_snapshot', []);
+            const monto = web3.utils.toWei('1', 'ether');
+            await fondoGarantiaVault.deposit(RBTC, monto, { from: deployerAddress, value: monto });
+        });
+
+        afterEach(async () => {
+            await bre.network.provider.send('evm_revert', [snapshotId]);
+        });
+
+        const newAval = async () => {
+            const avalId = new ObjectId().toString();
+            const { timestampCuotas } = _buildCuotas();
+            await avaldao.saveAval(avalId, INFO_CID, users, montoFiat, timestampCuotas, { from: avaldaoAddress });
+            const avalAddress = await avaldao.getAvalAddress(avalId);
+            return Aval.at(avalAddress);
+        };
+
+        const newAvalVigente = async () => {
+            const aval = await newAval();
+            const data = generateTypedData(VERSION, CHAIN_ID, avaldao.address, aval.address, INFO_CID, users);
+            const { signV, signR, signS } = signAval(data, getPrivateKeys(users));
+            await aval.sign(signV, signR, signS, { from: avaldaoAddress });
+            assert.equal((await aval.status()).toNumber(), AVAL_STATUS_VIGENTE);
+            return aval;
+        };
+
+        /**
+         * Avanza el tiempo de la red `dias` días. Las cuotas vencen cada 7 días
+         * a partir de la creación del aval.
+         */
+        const avanzarDias = async (dias) => {
+            await bre.network.provider.send('evm_increaseTime', [dias * sdays]);
+            await bre.network.provider.send('evm_mine', []);
+        };
+
+        const getBalance = async (address) => new BN(await bre.web3.eth.getBalance(address));
+
+        /**
+         * Cantidad de RBTC (wei) equivalente a `fiat` centavos de USD, según el
+         * mismo exchange rate con el que el aval bloquea y transfiere fondos.
+         */
+        const fiatToRbtc = async (fiat) => {
+            const provider = await ExchangeRateProvider.at(await fondoGarantiaVault.exchangeRateProvider());
+            const rate = await provider.getExchangeRate(RBTC);
+            return rate.mul(new BN(fiat));
+        };
+
+        const cuotaStatus = async (aval, numero) =>
+            (await aval.getCuotaByNumero(numero)).status.toNumber();
+
+        it('Ejecuta la garantía de la cuota vencida y transfiere su monto al comerciante', async () => {
+            const aval = await newAvalVigente();
+            // Vence la primera cuota (7 días) pero no la segunda (14 días).
+            await avanzarDias(8);
+            await aval.openReclamo({ from: comercianteAddress });
+
+            const balanceComercianteAntes = await getBalance(comercianteAddress);
+            const balanceAvalAntes = await getBalance(aval.address);
+
+            const receipt = await aval.ejecutarGarantia({ from: solicitanteAddress });
+
+            const montoCuota = await fiatToRbtc(montoCuotaFiat);
+            const balanceComerciante = await getBalance(comercianteAddress);
+            const balanceAval = await getBalance(aval.address);
+            assert.equal(balanceComerciante.sub(balanceComercianteAntes).toString(), montoCuota.toString());
+            assert.equal(balanceAvalAntes.sub(balanceAval).toString(), montoCuota.toString());
+
+            const ejecutadas = receipt.logs.filter(l => l.event === 'CuotaGarantiaEjecutada');
+            assert.equal(ejecutadas.length, 1);
+            assert.equal(ejecutadas[0].args.numeroCuota.toNumber(), 1);
+
+            assert.equal(await cuotaStatus(aval, 1), AVAL_CUOTA_STATUS_GARANTIA_EJECUTADA);
+            for (let numero = 2; numero <= nCuotas; numero++) {
+                assert.equal(await cuotaStatus(aval, numero), AVAL_CUOTA_STATUS_PENDIENTE);
+            }
+            assert.equal((await aval.status()).toNumber(), AVAL_STATUS_VIGENTE);
+        });
+
+        it('Cierra el reclamo vigente al ejecutar la garantía', async () => {
+            const aval = await newAvalVigente();
+            await avanzarDias(8);
+            await aval.openReclamo({ from: comercianteAddress });
+            assert.equal((await aval.reclamos(0)).status.toNumber(), AVAL_RECLAMO_STATUS_VIGENTE);
+
+            const receipt = await aval.ejecutarGarantia({ from: solicitanteAddress });
+
+            const cerrados = receipt.logs.filter(l => l.event === 'ReclamoClose');
+            assert.equal(cerrados.length, 1);
+            assert.equal(cerrados[0].args.numeroReclamo.toNumber(), 1);
+            assert.isFalse(await aval.hasReclamoVigente());
+            assert.equal((await aval.reclamos(0)).status.toNumber(), AVAL_RECLAMO_STATUS_CERRADO);
+            assert.equal((await aval.getReclamosLength()).toNumber(), 1);
+        });
+
+        it('Ejecuta la garantía de todas las cuotas vencidas', async () => {
+            const aval = await newAvalVigente();
+            // Vencen la primera (7 días) y la segunda (14 días) cuota.
+            await avanzarDias(15);
+            await aval.openReclamo({ from: comercianteAddress });
+
+            const balanceComercianteAntes = await getBalance(comercianteAddress);
+            const receipt = await aval.ejecutarGarantia({ from: solicitanteAddress });
+
+            const ejecutadas = receipt.logs
+                .filter(l => l.event === 'CuotaGarantiaEjecutada')
+                .map(l => l.args.numeroCuota.toNumber());
+            assert.deepEqual(ejecutadas, [1, 2]);
+            assert.equal(await cuotaStatus(aval, 1), AVAL_CUOTA_STATUS_GARANTIA_EJECUTADA);
+            assert.equal(await cuotaStatus(aval, 2), AVAL_CUOTA_STATUS_GARANTIA_EJECUTADA);
+            assert.equal(await cuotaStatus(aval, 3), AVAL_CUOTA_STATUS_PENDIENTE);
+
+            const balanceComerciante = await getBalance(comercianteAddress);
+            assert.equal(
+                balanceComerciante.sub(balanceComercianteAntes).toString(),
+                (await fiatToRbtc(2 * montoCuotaFiat)).toString());
+            assert.equal((await aval.status()).toNumber(), AVAL_STATUS_VIGENTE);
+        });
+
+        it('Finaliza el aval al ejecutar la garantía de todas las cuotas', async () => {
+            const aval = await newAvalVigente();
+            await avanzarDias(nCuotas * 7 + 1);
+            await aval.openReclamo({ from: comercianteAddress });
+            const balanceComercianteAntes = await getBalance(comercianteAddress);
+
+            await aval.ejecutarGarantia({ from: solicitanteAddress });
+
+            for (let numero = 1; numero <= nCuotas; numero++) {
+                assert.equal(await cuotaStatus(aval, numero), AVAL_CUOTA_STATUS_GARANTIA_EJECUTADA);
+            }
+            assert.isFalse(await aval.hasCuotaPendiente());
+            assert.equal((await aval.status()).toNumber(), AVAL_STATUS_FINALIZADO);
+
+            // Todo el monto bloqueado en el aval pasa al comerciante.
+            assert.equal((await getBalance(aval.address)).toString(), '0');
+            const balanceComerciante = await getBalance(comercianteAddress);
+            assert.equal(
+                balanceComerciante.sub(balanceComercianteAntes).toString(),
+                (await fiatToRbtc(montoFiat)).toString());
+        });
+
+        it('Permite un nuevo reclamo y ejecución cuando vence otra cuota', async () => {
+            const aval = await newAvalVigente();
+            await avanzarDias(8);
+            await aval.openReclamo({ from: comercianteAddress });
+            await aval.ejecutarGarantia({ from: solicitanteAddress });
+
+            // El reclamo quedó cerrado: no se puede volver a ejecutar sin uno nuevo.
+            await assertRevert(
+                aval.ejecutarGarantia({ from: solicitanteAddress }),
+                errors.AVAL_SIN_RECLAMO);
+
+            // La segunda cuota todavía no venció.
+            await assertRevert(
+                aval.openReclamo({ from: comercianteAddress }),
+                errors.AVAL_SIN_CUOTA_PENDIENTE_VENCIDA);
+
+            await avanzarDias(7);
+            await aval.openReclamo({ from: comercianteAddress });
+            const receipt = await aval.ejecutarGarantia({ from: solicitanteAddress });
+
+            const ejecutadas = receipt.logs
+                .filter(l => l.event === 'CuotaGarantiaEjecutada')
+                .map(l => l.args.numeroCuota.toNumber());
+            assert.deepEqual(ejecutadas, [2]);
+            assert.equal((await aval.getReclamosLength()).toNumber(), 2);
+            assert.isFalse(await aval.hasReclamoVigente());
+        });
+
+        it('Falla sin reclamo vigente', async () => {
+            const aval = await newAvalVigente();
+            await avanzarDias(8);
+
+            await assertRevert(
+                aval.ejecutarGarantia({ from: solicitanteAddress }),
+                errors.AVAL_SIN_RECLAMO);
+            assert.equal(await cuotaStatus(aval, 1), AVAL_CUOTA_STATUS_PENDIENTE);
+        });
+
+        it('Falla si no la invoca el solicitante', async () => {
+            const aval = await newAvalVigente();
+            await avanzarDias(8);
+            await aval.openReclamo({ from: comercianteAddress });
+
+            for (const from of [avaldaoAddress, comercianteAddress, avaladoAddress, notAuthorized]) {
+                await assertRevert(aval.ejecutarGarantia({ from }), errors.AUTH_FAILED);
+            }
+            assert.equal(await cuotaStatus(aval, 1), AVAL_CUOTA_STATUS_PENDIENTE);
+            assert.isTrue(await aval.hasReclamoVigente());
+        });
+
+        it('Falla si el aval no está vigente', async () => {
+            // Aval Aceptado, sin firmar.
+            const aval = await newAval();
+            assert.equal((await aval.status()).toNumber(), AVAL_STATUS_ACEPTADO);
+
+            await assertRevert(
+                aval.ejecutarGarantia({ from: solicitanteAddress }),
+                errors.AVAL_INVALID_STATUS);
+        });
+
+        it('Falla si el aval está finalizado', async () => {
+            const aval = await newAvalVigente();
+            await avanzarDias(nCuotas * 7 + 1);
+            await aval.openReclamo({ from: comercianteAddress });
+            await aval.ejecutarGarantia({ from: solicitanteAddress });
+            assert.equal((await aval.status()).toNumber(), AVAL_STATUS_FINALIZADO);
+
+            await assertRevert(
+                aval.ejecutarGarantia({ from: solicitanteAddress }),
+                errors.AVAL_INVALID_STATUS);
+            await assertRevert(
+                aval.openReclamo({ from: comercianteAddress }),
+                errors.AVAL_INVALID_STATUS);
+        });
+
+        it('El reclamo sólo puede abrirlo el comerciante', async () => {
+            const aval = await newAvalVigente();
+            await avanzarDias(8);
+
+            for (const from of [avaldaoAddress, solicitanteAddress, avaladoAddress, notAuthorized]) {
+                await assertRevert(aval.openReclamo({ from }), errors.AUTH_FAILED);
+            }
+        });
+
+        it('No se puede abrir un reclamo antes del vencimiento de una cuota', async () => {
+            const aval = await newAvalVigente();
+
+            await assertRevert(
+                aval.openReclamo({ from: comercianteAddress }),
+                errors.AVAL_SIN_CUOTA_PENDIENTE_VENCIDA);
+        });
+
+        it('No se puede abrir un segundo reclamo con uno vigente', async () => {
+            const aval = await newAvalVigente();
+            await avanzarDias(8);
+            await aval.openReclamo({ from: comercianteAddress });
+
+            await assertRevert(
+                aval.openReclamo({ from: comercianteAddress }),
+                errors.AVAL_CON_RECLAMO);
+        });
+    });
+
     context('Desbloqueo de cuotas', function () {
         //Reproducir el bug de que avales que no estan vigentes rompen unlockFunds
         it('Desbloqueo de cuotas', async () => {
