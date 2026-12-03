@@ -5,6 +5,7 @@ const network = args["--network"] || "rskRegtest";
 
 const { /*newDao,*/ newApp } = require('../scripts/dao')
 const { createPermission, grantPermission } = require('../scripts/permissions')
+const { deployAndLinkAvalFactory } = require('../scripts/libs')
 const BN = require('bn.js');
 
 const Kernel = artifacts.require('@aragon/os/build/contracts/kernel/Kernel')
@@ -310,6 +311,11 @@ module.exports = async ({ getNamedAccounts, deployments, getChainId }) => {
     log(``);
     log(`Avaldao Contract`);
     log(`-------------------------------------`);
+
+    log(` Deploy AvalFactory`);
+    const avalFactory = await deployAndLinkAvalFactory(artifacts, Avaldao, deployer);
+    log(` - AvalFactory: ${avalFactory.address}`);
+    await sleep();
 
     log(` Deploy Avaldao`);
     const avaldaoBase = await Avaldao.new({ from: deployer/*, gas: 6800000*/ });

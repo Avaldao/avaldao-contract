@@ -1,5 +1,4 @@
 pragma solidity ^0.4.24;
-pragma experimental ABIEncoderV2;
 
 import "@acdi/efem-contract/contracts/ExchangeRateProvider.sol";
 import "@aragon/os/contracts/lib/math/SafeMath.sol";

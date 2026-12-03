@@ -5,6 +5,7 @@ import "@aragon/os/contracts/apps/AragonApp.sol";
 import "@aragon/os/contracts/lib/math/SafeMath.sol";
 import "./Constants.sol";
 import "./Aval.sol";
+import "./AvalFactory.sol";
 import "./FondoGarantiaVault.sol";
 
 /**
@@ -14,14 +15,7 @@ import "./FondoGarantiaVault.sol";
  */
 contract Avaldao is AragonApp, Constants {
     using SafeMath for uint256;
-
-    struct EIP712Domain {
-        string name;
-        string version;
-        uint256 chainId;
-        address verifyingContract;
-    }
-
+    
     string[] private avalesIds;
     Aval[] private avales;
     FondoGarantiaVault public vault;
@@ -90,7 +84,7 @@ contract Avaldao is AragonApp, Constants {
         address[] _users,
         uint256 _montoFiat,
         bytes4[] _timestampCuotas
-    ) external auth(AVALDAO_ROLE) {
+    ) public auth(AVALDAO_ROLE) {
         // El sender debe ser Avaldao del aval.
         require(_users[0] == msg.sender, ERROR_AUTH_FAILED);
 
@@ -103,12 +97,7 @@ contract Avaldao is AragonApp, Constants {
             ERROR_AVAL_CUOTAS_INVALIDAS
         );*/
 
-        // Si no se realiza este copiado, el smart contract no compila con el siguiente error:
-        // UnimplementedFeatureError: Only byte arrays can be encoded from calldata currently.
-        // Error BDLR600: Compilation failed
-        address[] memory users = _users;
-
-        Aval aval = new Aval(_id, _infoCid, users, _montoFiat);
+        Aval aval = AvalFactory.deploy(_id, _infoCid, _users, _montoFiat);
 
         // Establecimiento de cuotas.
         uint256 montoFiatCuota = _montoFiat.div(cuotasCantidad);

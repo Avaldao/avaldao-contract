@@ -54,6 +54,7 @@ const networkName = network.name;
 const Kernel = artifacts.require('@aragon/os/build/contracts/kernel/Kernel');
 const ACL = artifacts.require('@aragon/os/build/contracts/acl/ACL');
 const Avaldao = artifacts.require('Avaldao');
+const { deployAndLinkAvalFactory } = require('./libs');
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 
@@ -159,6 +160,11 @@ async function main() {
         baseAddressNueva = (await Avaldao.at(baseAddressExistente)).address;
         console.log(` - Base: ${baseAddressNueva}`);
     } else {
+        console.log(` Deploy AvalFactory`);
+        const avalFactory = await deployAndLinkAvalFactory(artifacts, Avaldao, deployer);
+        console.log(` - AvalFactory: ${avalFactory.address}`);
+        await sleep();
+
         console.log(` Deploy Avaldao`);
         const base = await Avaldao.new({ from: deployer });
         baseAddressNueva = base.address;

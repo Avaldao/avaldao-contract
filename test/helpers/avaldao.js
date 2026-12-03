@@ -1,11 +1,14 @@
 const Avaldao = artifacts.require('Avaldao')
 const Aval = artifacts.require('Aval')
+const { deployAndLinkAvalFactory } = require('../../scripts/libs')
 
 // Ejemplo de IPFS CID con datos JSON
 // https://ipfs.io/ipfs/Qmd4PvCKbFbbB8krxajCSeHdLXQamdt7yFxFxzTbedwiYM
 const INFO_CID = 'Qmd4PvCKbFbbB8krxajCSeHdLXQamdt7yFxFxzTbedwiYM';
 
 const newAvaldao = async (deployer) => {
+  // Avaldao usa la librería AvalFactory: debe desplegarse y enlazarse antes.
+  await deployAndLinkAvalFactory(artifacts, Avaldao, deployer);
   return await Avaldao.new({ from: deployer, gas: 9500000 });
 }
 
