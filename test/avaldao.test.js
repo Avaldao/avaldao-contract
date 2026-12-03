@@ -299,6 +299,48 @@ contract('Avaldao App', (accounts) => {
             return timestampCuotas;
         };
 
+        it('Falla con identificador de aval duplicado', async () => {
+            const avalId = new ObjectId().toString();
+            const timestampCuotas = await futureCuotas(1);
+            await avaldao.saveAval(avalId, INFO_CID, users, montoFiat, timestampCuotas, { from: avaldaoAddress });
+
+            await assertRevert(
+                avaldao.saveAval(avalId, INFO_CID, users, montoFiat, timestampCuotas, { from: avaldaoAddress }),
+                errors.AVAL_ID_DUPLICADO);
+
+            assert.equal((await avaldao.getAvalIds()).length, 1);
+        });
+
+        it('Registra cada aval por identificador y por dirección', async () => {
+            const timestampCuotas = await futureCuotas(1);
+            const id0 = new ObjectId().toString();
+            const id1 = new ObjectId().toString();
+            await avaldao.saveAval(id0, INFO_CID, users, montoFiat, timestampCuotas, { from: avaldaoAddress });
+            await avaldao.saveAval(id1, INFO_CID, users, montoFiat, timestampCuotas, { from: avaldaoAddress });
+
+            const address0 = await avaldao.getAvalAddress(id0);
+            const address1 = await avaldao.getAvalAddress(id1);
+            assert.notEqual(address0, address1);
+            assert.equal(await (await Aval.at(address0)).id(), id0);
+            assert.equal(await (await Aval.at(address1)).id(), id1);
+            assert.equal(await avaldao.avalAddress(web3.utils.keccak256(id1)), address1);
+            assert.isTrue(await avaldao.isAvalAddr(address0));
+            assert.isTrue(await avaldao.isAvalAddr(address1));
+            assert.isFalse(await avaldao.isAvalAddr(notAuthorized));
+        });
+
+        it('getAvalAddress devuelve address(0) para un identificador inexistente', async () => {
+            assert.equal(
+                await avaldao.getAvalAddress(new ObjectId().toString()),
+                '0x0000000000000000000000000000000000000000');
+        });
+
+        it('transferFund falla si no la invoca un aval registrado', async () => {
+            await assertRevert(
+                avaldao.transferFund(RBTC, 1, notAuthorized, { from: notAuthorized }),
+                errors.AUTH_FAILED);
+        });
+
         it('Falla con menos de 4 participantes', async () => {
             const timestampCuotas = await futureCuotas(1);
             await assertRevert(
@@ -402,6 +444,85 @@ contract('Avaldao App', (accounts) => {
             const avales = await getAvales(avaldao);
             const montos = avales[0].cuotas.map(c => Number(c.montoFiat));
             assert.deepEqual(montos, Array(6).fill(montoFiat / 6));
+        });
+    });
+
+    context('Desbloqueo de cuotas con reclamo', function () {
+
+        const montoFiat = 60000;
+        const AVAL_CUOTA_STATUS_GARANTIA_CANCELADA = 1;
+        let users;
+        let snapshotId;
+
+        // El test avanza el tiempo de la red: se restaura para no afectar a los
+        // tests siguientes, que construyen cuotas a partir de la hora real.
+        beforeEach(async () => {
+            users = [avaldaoAddress, solicitanteAddress, comercianteAddress, avaladoAddress];
+            snapshotId = await bre.network.provider.send('evm_snapshot', []);
+        });
+
+        afterEach(async () => {
+            await bre.network.provider.send('evm_revert', [snapshotId]);
+        });
+
+        const newAvalVigente = async () => {
+            const avalId = new ObjectId().toString();
+            const { timestampCuotas } = _buildCuotas();
+            await avaldao.saveAval(avalId, INFO_CID, users, montoFiat, timestampCuotas, { from: avaldaoAddress });
+
+            const avalAddress = await avaldao.getAvalAddress(avalId);
+            const aval = await Aval.at(avalAddress);
+            const data = generateTypedData(VERSION, CHAIN_ID, avaldao.address, avalAddress, INFO_CID, users);
+            const { signV, signR, signS } = signAval(data, getPrivateKeys(users));
+            await aval.sign(signV, signR, signS, { from: avaldaoAddress });
+            assert.equal((await aval.status()).toNumber(), AVAL_STATUS_VIGENTE);
+            return aval;
+        };
+
+        it('unlockFunds saltea el aval con reclamo y desbloquea el resto', async () => {
+            const monto = web3.utils.toWei('1', 'ether');
+            await fondoGarantiaVault.deposit(RBTC, monto, { from: deployerAddress, value: monto });
+
+            const avalConReclamo = await newAvalVigente();
+            const avalSinReclamo = await newAvalVigente();
+
+            // Se avanza hasta después del desbloqueo de la primera cuota
+            // (vencimiento a 7 días + 10 días de desbloqueo).
+            await bre.network.provider.send('evm_increaseTime', [18 * sdays]);
+            await bre.network.provider.send('evm_mine', []);
+
+            await avalConReclamo.openReclamo({ from: comercianteAddress });
+            assert.isTrue(await avalConReclamo.hasReclamoVigente());
+
+            const receipt = await avaldao.unlockFunds({ from: avaldaoAddress });
+
+            // El aval con reclamo no se desbloquea y se informa con UnlockFailed.
+            const failed = receipt.logs.filter(l => l.event === 'UnlockFailed');
+            assert.equal(failed.length, 1);
+            assert.equal(failed[0].args.aval, avalConReclamo.address);
+            const cuotaConReclamo = await avalConReclamo.getCuotaByNumero(1);
+            assert.equal(cuotaConReclamo.status, AVAL_CUOTA_STATUS_PENDIENTE);
+
+            // El aval sin reclamo desbloquea su primera cuota.
+            const cuotaSinReclamo = await avalSinReclamo.getCuotaByNumero(1);
+            assert.equal(cuotaSinReclamo.status, AVAL_CUOTA_STATUS_GARANTIA_CANCELADA);
+            const cuota2SinReclamo = await avalSinReclamo.getCuotaByNumero(2);
+            assert.equal(cuota2SinReclamo.status, AVAL_CUOTA_STATUS_PENDIENTE);
+        });
+
+        it('unlockFunds no emite UnlockFailed si todos los desbloqueos se ejecutan', async () => {
+            const monto = web3.utils.toWei('1', 'ether');
+            await fondoGarantiaVault.deposit(RBTC, monto, { from: deployerAddress, value: monto });
+
+            const aval = await newAvalVigente();
+            await bre.network.provider.send('evm_increaseTime', [18 * sdays]);
+            await bre.network.provider.send('evm_mine', []);
+
+            const receipt = await avaldao.unlockFunds({ from: avaldaoAddress });
+
+            assert.equal(receipt.logs.filter(l => l.event === 'UnlockFailed').length, 0);
+            const cuota = await aval.getCuotaByNumero(1);
+            assert.equal(cuota.status, AVAL_CUOTA_STATUS_GARANTIA_CANCELADA);
         });
     });
 

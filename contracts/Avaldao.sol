@@ -20,23 +20,19 @@ contract Avaldao is AragonApp, Constants {
     Aval[] private avales;
     FondoGarantiaVault public vault;
     bytes32 public DOMAIN_SEPARATOR;
+    /// @dev Indica si una dirección corresponde a un Aval registrado.
+    mapping(address => bool) public isAvalAddr;
+    /// @dev Dirección del Aval por keccak256 de su identificador.
+    mapping(bytes32 => address) public avalAddress;
 
     event SaveAval(string id);
-
-    function _isAval(address _addr) internal view returns (bool) {
-        for (uint256 i = 0; i < avales.length; i++) {
-            if (_addr == address(avales[i])) {
-                return true;
-            }
-        }
-        return false;
-    }
+    event UnlockFailed(address aval);
 
     /**
      * @notice solo un Aval registrado tiene acceso.
      */
     modifier onlyByAval() {
-        require(_isAval(msg.sender), ERROR_AUTH_FAILED);
+        require(isAvalAddr[msg.sender], ERROR_AUTH_FAILED);
         _;
     }
 
@@ -71,7 +67,7 @@ contract Avaldao is AragonApp, Constants {
     }
     /**
      * @notice Crea un aval. Quien envía la transacción es Avaldao.
-     * @dev CRÍTICO: no se valida que el identificador del aval sea único.
+     * @dev El identificador del aval debe ser único.
      * @param _id identidicador del aval.
      * @param _infoCid Content ID de la información (JSON) del aval. IPFS Cid.
      * @param _users direcciones con los participantes del aval. 0: Avaldao, 1: Solicitante, 2: Comerciante, 3: Avalado
@@ -91,6 +87,10 @@ contract Avaldao is AragonApp, Constants {
 
         // El sender debe ser Avaldao del aval.
         require(_users[0] == msg.sender, ERROR_AUTH_FAILED);
+
+        // El identificador del aval debe ser único.
+        bytes32 idHash = keccak256(bytes(_id));
+        require(avalAddress[idHash] == address(0), ERROR_AVAL_ID_DUPLICADO);
 
         // Cada cuota se compone por un par de fecha de vencimiento y desbloqueo.
         // Debe haber al menos una cuota, la cantidad de timestamps debe ser par
@@ -123,6 +123,8 @@ contract Avaldao is AragonApp, Constants {
 
         avalesIds.push(_id);
         avales.push(aval);
+        isAvalAddr[address(aval)] = true;
+        avalAddress[idHash] = address(aval);
         emit SaveAval(_id);
     }
 
@@ -142,13 +144,22 @@ contract Avaldao is AragonApp, Constants {
 
     /**
      * @notice desbloquea los fondos de los avales equivalentes a una cuota. Los fondos son retornados al fondo de garantía general.
-     * @dev ejecución au automáticamente cada cierto período.
+     * @dev ejecución automática cada cierto período.
+     * Si el desbloqueo de un aval revierte (por ejemplo, porque tiene un reclamo vigente),
+     * se emite `UnlockFailed` y se continúa con el resto de los avales.
      */
     function unlockFunds() external auth(AVALDAO_ROLE) {
         for (uint256 i = 0; i < avales.length; i++) {
             Aval aval = avales[i];
             if (aval.status() == Aval.Status.Vigente) {
-                aval.unlockFundAuto(); //Revierte si tiene algun reclamo. deberiamos usar un try catch
+                // Solidity 0.4.24 no tiene try/catch: la llamada de bajo nivel
+                // devuelve false si unlockFundAuto revierte, sin revertir esta transacción.
+                bool success = address(aval).call(
+                    abi.encodeWithSelector(aval.unlockFundAuto.selector)
+                );
+                if (!success) {
+                    emit UnlockFailed(address(aval));
+                }
             }
         }
     }
@@ -158,7 +169,7 @@ contract Avaldao is AragonApp, Constants {
      * @param _aval address del Aval cuyos fondos se desean desbloquear.
      */
     function unlockAvalFunds(address _aval) external auth(AVALDAO_ROLE) {
-        require(_isAval(_aval), ERROR_AUTH_FAILED);
+        require(isAvalAddr[_aval], ERROR_AUTH_FAILED);
         Aval(_aval).unlockFundAuto();
     }
 
@@ -174,20 +185,10 @@ contract Avaldao is AragonApp, Constants {
 
     /**
      * @notice Obtiene el address del Aval cuyo identificador coincide con `_id`.
-     * @return Address del Aval.
+     * @return Address del Aval, o address(0) si no existe un aval con ese identificador.
      */
-    function getAvalAddress(
-        string _id
-    ) external view returns (address avalAddress) {
-        for (uint256 i = 0; i < avales.length; i++) {
-            if (
-                keccak256(abi.encodePacked(avales[i].id())) ==
-                keccak256(abi.encodePacked(_id))
-            ) {
-                avalAddress = address(avales[i]);
-                break;
-            }
-        }
+    function getAvalAddress(string _id) external view returns (address) {
+        return avalAddress[keccak256(bytes(_id))];
     }
 
     // Internal functions

@@ -195,10 +195,10 @@ Solicitado ──> Rechazado
 
 ### 4.5 Otras deudas conocidas en el código
 
-- **Los IDs de aval no se validan como únicos** (hay un comentario `@critical` en `Avaldao.sol`).
+- ~~Los IDs de aval no se validan como únicos~~ **Resuelto**: `saveAval` revierte con `AVALDAO_AVAL_ID_DUPLICADO` (mapping `avalAddress[keccak256(id)]`, como en `contractsv2`). Al ser storage nuevo al final del layout, sólo es efectivo en una DAO nueva: en un proxy existente los avales previos no están en el mapping.
 - ~~`montoFiat.div(cuotasCantidad)` trunca~~ **Resuelto**: la última cuota absorbe el resto (1000 en 3 cuotas → 333 + 333 + 334). Rige sólo para avales creados después del upgrade de `Avaldao`; los avales existentes con resto conservan ese remanente bloqueado en su contrato.
 - **Validaciones de creación** (portadas de `contractsv2`): `_users.length == 4`, cantidad de timestamps par, > 0 y ≤ 510; por cuota, vencimiento futuro y desbloqueo ≥ vencimiento (`Aval._validateCuotaDates`). No se valida que las cuotas estén en orden cronológico ni que el monto sea > 0.
-- **DoS por gas:** `onlyByAval` y `unlockFunds` iteran **todos** los avales. `getAvalAddress` hace búsqueda lineal con `keccak256` por elemento. Deberían ser mappings.
+- **DoS por gas:** `unlockFunds` itera **todos** los avales. (`onlyByAval`, `unlockAvalFunds` y `getAvalAddress` ya usan los mappings `isAvalAddr` / `avalAddress`.)
 - La lógica de desbloqueo **asume que los tokens conservan el valor que tenían al bloquearse** (hay `TODO`s explícitos en `Aval.sol`).
 - El **fuzzing / invariant testing** (Foundry, Echidna, Halmos) no está disponible en 0.4.24. Es probablemente el mayor beneficio técnico de la migración, dada la aritmética fiat↔token multi-token de `Aval`.
 - **Drift de documentación:** el README documenta `scripts/grant-permission.js`, que **no existe**. (`scripts/upgrade.js` sí existe desde entonces, ver sección 2.5.)
