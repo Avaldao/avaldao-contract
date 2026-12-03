@@ -85,25 +85,37 @@ contract Avaldao is AragonApp, Constants {
         uint256 _montoFiat,
         bytes4[] _timestampCuotas
     ) public auth(AVALDAO_ROLE) {
+        // Se valida antes de acceder a _users[0]: en 0.4.24 un índice fuera de
+        // rango ejecuta INVALID y consume todo el gas, sin mensaje de error.
+        require(_users.length == 4, ERROR_AVAL_INVALID_USERS_LENGTH);
+
         // El sender debe ser Avaldao del aval.
         require(_users[0] == msg.sender, ERROR_AUTH_FAILED);
 
         // Cada cuota se compone por un par de fecha de vencimiento y desbloqueo.
-        uint8 cuotasCantidad = uint8(_timestampCuotas.length.div(2));
-
-        // El monto debe ser múltiplo de la cantidad de cuotas.
-        /*require(
-            _montoFiat.mod(cuotasCantidad) == 0,
+        // Debe haber al menos una cuota, la cantidad de timestamps debe ser par
+        // y la cantidad de cuotas debe caber en un uint8 (número de cuota).
+        require(
+            _timestampCuotas.length > 0 &&
+                _timestampCuotas.length % 2 == 0 &&
+                _timestampCuotas.length <= 2 * uint256(uint8(-1)),
             ERROR_AVAL_CUOTAS_INVALIDAS
-        );*/
+        );
+        uint8 cuotasCantidad = uint8(_timestampCuotas.length.div(2));
 
         Aval aval = AvalFactory.deploy(_id, _infoCid, _users, _montoFiat);
 
         // Establecimiento de cuotas.
+        // La última cuota absorbe el resto de la división, así la suma de las
+        // cuotas es igual al monto del aval y no quedan fondos bloqueados en el
+        // Aval una vez desbloqueadas todas las cuotas.
         uint256 montoFiatCuota = _montoFiat.div(cuotasCantidad);
+        uint256 montoFiatUltimaCuota = _montoFiat.sub(
+            montoFiatCuota.mul(cuotasCantidad - 1)
+        );
         for (uint8 i = 0; i < cuotasCantidad; i++) {
             aval.addCuota(
-                montoFiatCuota,
+                i == cuotasCantidad - 1 ? montoFiatUltimaCuota : montoFiatCuota,
                 uint32(_timestampCuotas[i * 2]), // Timestamp con la fecha de vencimiento.
                 uint32(_timestampCuotas[i * 2 + 1]) // Timestamp con la fecha de desbloqueo.
             );

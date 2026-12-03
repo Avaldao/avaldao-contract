@@ -30,8 +30,14 @@ contract Constants is EfemConstants, EtherTokenConstant {
         "AVALDAO_AVAL_FONDOS_INSUFICIENTES";
     string internal constant ERROR_AVAL_FALTAN_FIRMAS =
         "AVALDAO_AVAL_FALTAN_FIRMAS";
-    /*string internal constant ERROR_AVAL_CUOTAS_INVALIDAS =
-        "AVALDAO_AVAL_CUOTAS_INVALIDAS";*/
+    string internal constant ERROR_AVAL_CUOTAS_INVALIDAS =
+        "AVALDAO_AVAL_CUOTAS_INVALIDAS";
+    string internal constant ERROR_AVAL_INVALID_USERS_LENGTH =
+        "AVALDAO_AVAL_INVALID_USERS_LENGTH";
+    string internal constant ERROR_AVAL_CUOTA_VENCIMIENTO_PASADO =
+        "AVALDAO_AVAL_CUOTA_VENCIMIENTO_PASADO";
+    string internal constant ERROR_AVAL_CUOTA_DESBLOQUEO_ANTES_DE_VENCIMIENTO =
+        "AVALDAO_AVAL_CUOTA_DESBLOQUEO_ANTES_DE_VENCIMIENTO";
     string internal constant ERROR_AVAL_CON_RECLAMO =
         "AVALDAO_AVAL_CON_RECLAMO";
     string internal constant ERROR_AVAL_SIN_RECLAMO =

@@ -12,12 +12,14 @@ function buildCuotas(installmentsAmount, installmentDuration) {
   const cuotas = [];
 
   for (let i = 1; i <= installmentsAmount; i++) {
-    const start = now + ((i - 1) * installmentDuration);
+    // El vencimiento debe ser futuro: la primera cuota vence un período
+    // después de ahora, igual que en la dApp.
+    const vencimiento = now + (i * installmentDuration);
     const cuota = {
       numero: i,
       montoFiat: 10000,
-      timestampVencimiento: start,
-      timestampDesbloqueo: plusDays(start, 10),
+      timestampVencimiento: vencimiento,
+      timestampDesbloqueo: plusDays(vencimiento, 10),
       status: AVAL_CUOTA_STATUS_PENDIENTE
     };
     cuotas.push(cuota);

@@ -262,6 +262,149 @@ contract('Avaldao App', (accounts) => {
         });
     });
 
+    context('Validación de avales', function () {
+
+        const montoFiat = 60000;
+        let users;
+
+        beforeEach(async () => {
+            users = [avaldaoAddress, solicitanteAddress, comercianteAddress, avaladoAddress];
+        });
+
+        const toHex = (ts) => web3.utils.numberToHex(ts);
+
+        const latestTimestamp = async () =>
+            (await bre.web3.eth.getBlock('latest')).timestamp;
+
+        const saveAval = (usersArr, monto, timestampCuotas) => avaldao.saveAval(
+            new ObjectId().toString(),
+            INFO_CID,
+            usersArr,
+            monto,
+            timestampCuotas,
+            { from: avaldaoAddress }
+        );
+
+        /**
+         * Timestamps de cuotas futuras, a partir del bloque actual.
+         */
+        const futureCuotas = async (cantidad) => {
+            const start = await latestTimestamp();
+            const timestampCuotas = [];
+            for (let i = 1; i <= cantidad; i++) {
+                const vencimiento = start + i * installmentDuration;
+                timestampCuotas.push(toHex(vencimiento));
+                timestampCuotas.push(toHex(vencimiento + 10 * sdays));
+            }
+            return timestampCuotas;
+        };
+
+        it('Falla con menos de 4 participantes', async () => {
+            const timestampCuotas = await futureCuotas(1);
+            await assertRevert(
+                saveAval(users.slice(0, 3), montoFiat, timestampCuotas),
+                errors.AVAL_INVALID_USERS_LENGTH);
+        });
+
+        it('Falla con más de 4 participantes', async () => {
+            const timestampCuotas = await futureCuotas(1);
+            await assertRevert(
+                saveAval([...users, notAuthorized], montoFiat, timestampCuotas),
+                errors.AVAL_INVALID_USERS_LENGTH);
+        });
+
+        it('Falla sin participantes', async () => {
+            const timestampCuotas = await futureCuotas(1);
+            await assertRevert(
+                saveAval([], montoFiat, timestampCuotas),
+                errors.AVAL_INVALID_USERS_LENGTH);
+        });
+
+        it('Falla sin cuotas', async () => {
+            await assertRevert(
+                saveAval(users, montoFiat, []),
+                errors.AVAL_CUOTAS_INVALIDAS);
+        });
+
+        it('Falla con cantidad impar de timestamps', async () => {
+            const timestampCuotas = await futureCuotas(2);
+            await assertRevert(
+                saveAval(users, montoFiat, timestampCuotas.slice(0, 3)),
+                errors.AVAL_CUOTAS_INVALIDAS);
+        });
+
+        it('Falla con más de 255 cuotas', async () => {
+            const timestampCuotas = await futureCuotas(256);
+            await assertRevert(
+                saveAval(users, montoFiat, timestampCuotas),
+                errors.AVAL_CUOTAS_INVALIDAS);
+        });
+
+        it('Falla con fecha de vencimiento pasada', async () => {
+            const ahora = await latestTimestamp();
+            const timestampCuotas = [toHex(ahora - sdays), toHex(ahora + sdays)];
+            await assertRevert(
+                saveAval(users, montoFiat, timestampCuotas),
+                errors.AVAL_CUOTA_VENCIMIENTO_PASADO);
+        });
+
+        it('Falla con fecha de vencimiento igual al bloque actual', async () => {
+            const vencimiento = (await latestTimestamp()) + 100;
+            // El bloque que incluye la transacción tendrá exactamente la fecha de vencimiento.
+            await bre.network.provider.send('evm_setNextBlockTimestamp', [vencimiento]);
+            const timestampCuotas = [toHex(vencimiento), toHex(vencimiento + sdays)];
+            await assertRevert(
+                saveAval(users, montoFiat, timestampCuotas),
+                errors.AVAL_CUOTA_VENCIMIENTO_PASADO);
+        });
+
+        it('Falla si alguna cuota posterior tiene vencimiento pasado', async () => {
+            const timestampCuotas = await futureCuotas(2);
+            const ahora = await latestTimestamp();
+            timestampCuotas[2] = toHex(ahora - sdays);
+            await assertRevert(
+                saveAval(users, montoFiat, timestampCuotas),
+                errors.AVAL_CUOTA_VENCIMIENTO_PASADO);
+        });
+
+        it('Falla con fecha de desbloqueo anterior al vencimiento', async () => {
+            const ahora = await latestTimestamp();
+            const timestampCuotas = [toHex(ahora + 10 * sdays), toHex(ahora + 9 * sdays)];
+            await assertRevert(
+                saveAval(users, montoFiat, timestampCuotas),
+                errors.AVAL_CUOTA_DESBLOQUEO_ANTES_DE_VENCIMIENTO);
+        });
+
+        it('Crea el aval con fecha de desbloqueo igual al vencimiento', async () => {
+            const vencimiento = (await latestTimestamp()) + 10 * sdays;
+            await saveAval(users, montoFiat, [toHex(vencimiento), toHex(vencimiento)]);
+
+            const avales = await getAvales(avaldao);
+            assert.equal(avales.length, 1);
+            assert.equal(avales[0].cuotas[0].timestampVencimiento, vencimiento);
+            assert.equal(avales[0].cuotas[0].timestampDesbloqueo, vencimiento);
+        });
+
+        it('La última cuota absorbe el resto de la división del monto', async () => {
+            // 1000 en 3 cuotas: 333 + 333 + 334.
+            const monto = 1000;
+            await saveAval(users, monto, await futureCuotas(3));
+
+            const avales = await getAvales(avaldao);
+            const montos = avales[0].cuotas.map(c => Number(c.montoFiat));
+            assert.deepEqual(montos, [333, 333, 334]);
+            assert.equal(montos.reduce((a, b) => a + b, 0), monto);
+        });
+
+        it('Las cuotas son iguales cuando el monto es múltiplo de la cantidad', async () => {
+            await saveAval(users, montoFiat, await futureCuotas(6));
+
+            const avales = await getAvales(avaldao);
+            const montos = avales[0].cuotas.map(c => Number(c.montoFiat));
+            assert.deepEqual(montos, Array(6).fill(montoFiat / 6));
+        });
+    });
+
     context('Desbloqueo de cuotas', function () {
         //Reproducir el bug de que avales que no estan vigentes rompen unlockFunds
         it('Desbloqueo de cuotas', async () => {

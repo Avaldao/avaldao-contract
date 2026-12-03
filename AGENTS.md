@@ -196,7 +196,8 @@ Solicitado ──> Rechazado
 ### 4.5 Otras deudas conocidas en el código
 
 - **Los IDs de aval no se validan como únicos** (hay un comentario `@critical` en `Avaldao.sol`).
-- **`montoFiat.div(cuotasCantidad)` trunca** y el `require` que exigía que el monto fuera múltiplo de la cantidad de cuotas **está comentado** → la suma de las cuotas puede no dar el monto del aval (ej.: 1000 en 3 cuotas → 333×3 = 999).
+- ~~`montoFiat.div(cuotasCantidad)` trunca~~ **Resuelto**: la última cuota absorbe el resto (1000 en 3 cuotas → 333 + 333 + 334). Rige sólo para avales creados después del upgrade de `Avaldao`; los avales existentes con resto conservan ese remanente bloqueado en su contrato.
+- **Validaciones de creación** (portadas de `contractsv2`): `_users.length == 4`, cantidad de timestamps par, > 0 y ≤ 510; por cuota, vencimiento futuro y desbloqueo ≥ vencimiento (`Aval._validateCuotaDates`). No se valida que las cuotas estén en orden cronológico ni que el monto sea > 0.
 - **DoS por gas:** `onlyByAval` y `unlockFunds` iteran **todos** los avales. `getAvalAddress` hace búsqueda lineal con `keccak256` por elemento. Deberían ser mappings.
 - La lógica de desbloqueo **asume que los tokens conservan el valor que tenían al bloquearse** (hay `TODO`s explícitos en `Aval.sol`).
 - El **fuzzing / invariant testing** (Foundry, Echidna, Halmos) no está disponible en 0.4.24. Es probablemente el mayor beneficio técnico de la migración, dada la aritmética fiat↔token multi-token de `Aval`.

@@ -113,6 +113,8 @@ contract Aval is Constants {
         address[] _users,
         uint256 _montoFiat
     ) public {
+        require(_users.length == SIGNER_COUNT, ERROR_AVAL_INVALID_USERS_LENGTH);
+
         avaldaoContract = Avaldao(msg.sender); // Avaldao Contract.
         // Aval
         id = _id;
@@ -136,6 +138,8 @@ contract Aval is Constants {
         uint32 _timestampVencimiento,
         uint32 _timestampDesbloqueo
     ) public onlyByAvaldaoContract {
+        _validateCuotaDates(_timestampVencimiento, _timestampDesbloqueo);
+
         cuotasCantidad = cuotasCantidad + 1;
         Cuota memory cuota;
         cuota.numero = cuotasCantidad;
@@ -447,6 +451,27 @@ contract Aval is Constants {
                 break;
             }
         }
+    }
+
+    /**
+     * @notice Valida las fechas de una cuota.
+     * @dev La fecha de vencimiento debe ser futura y la fecha de desbloqueo no puede ser anterior al vencimiento.
+     * Como desbloqueo >= vencimiento > block.timestamp, la fecha de desbloqueo también es futura.
+     * @param _timestampVencimiento fecha de vencimiento de la cuota.
+     * @param _timestampDesbloqueo fecha de desbloqueo de la cuota.
+     */
+    function _validateCuotaDates(
+        uint32 _timestampVencimiento,
+        uint32 _timestampDesbloqueo
+    ) internal view {
+        require(
+            _timestampVencimiento > block.timestamp,
+            ERROR_AVAL_CUOTA_VENCIMIENTO_PASADO
+        );
+        require(
+            _timestampDesbloqueo >= _timestampVencimiento,
+            ERROR_AVAL_CUOTA_DESBLOQUEO_ANTES_DE_VENCIMIENTO
+        );
     }
 
     /**
