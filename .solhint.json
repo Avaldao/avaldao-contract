@@ -1,0 +1,13 @@
+{
+  "extends": "solhint:recommended",
+  "rules": {
+    "func-visibility": ["warn", { "ignoreConstructors": false }],
+    "compiler-version": ["error", "0.4.24"],
+    "use-natspec": "off",
+    "no-global-import": "off",
+    "gas-increment-by-one": "off",
+    "gas-strict-inequalities": "off",
+    "gas-indexed-events": "off",
+    "gas-small-strings": "off"
+  }
+}

@@ -6,6 +6,7 @@
   "scripts": {
     "build-app": "cd app && npm install && cd ..",
     "compile": "copy-files-from-to && node --stack-size=20000 node_modules/.bin/buidler compile --force",
+    "compile:contracts": "node --stack-size=20000 node_modules/.bin/buidler compile --force",
     "test": "node --stack-size=20000 node_modules/.bin/buidler test --network buidlerevm",
     "bytecode-size": "node scripts/bytecode-size.js",
     "start": "node --stack-size=20000 node_modules/.bin/buidler start",
@@ -66,5 +67,21 @@
   },
   "optionalDependencies": {
     "win-node-env": "^0.6.0"
+  },
+  "allowScripts": {
+    "@web3-js/scrypt-shim@0.1.0": true,
+    "@web3-js/websocket@1.0.30": true,
+    "core-js@2.6.11": true,
+    "core-js-pure@3.6.5": true,
+    "secp256k1@4.0.2": true,
+    "secp256k1@3.8.0": true,
+    "keccak@2.1.0": true,
+    "keccak@3.0.1": true,
+    "web3@1.2.4": true,
+    "web3@1.2.11": true,
+    "iso-constants@0.1.2": true,
+    "sha3@1.2.6": true,
+    "github:web3-js/WebSocket-Node#ef5ea2f41daf4a2113b80c9223df884b4d56c400": true,
+    "websocket@1.0.31": true
   }
 }

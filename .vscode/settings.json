@@ -18,5 +18,6 @@
   "workbench.colorCustomizations": {
     "statusBar.background": "#714ef3",
     "statusBar.foreground": "#ffffff"
-  }
+  },
+  "solidity.compileUsingRemoteVersion": "v0.4.24+commit.e67f0147"
 }

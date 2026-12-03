@@ -1,3 +1,8 @@
+# Sólo para alias de cast; el proyecto compila con Buidler
+
+[profile.default]
+remappings = []
+
 [rpc_endpoints]
 rsk_mainnet = "https://public-node.rsk.co"
 rsk_testnet = "https://public-node.testnet.rsk.co"
